@@ -81,7 +81,7 @@ NEW = b"init=/bin/sh   "   # 必须等长！15 字节，空格补齐
 
 ### 逆向结果
 ```python
-STATIC_PASS = "fbce5887e78f39bca8825a1592abe2a4"  # 二进制内固定值
+STATIC_PASS = "<32 位 hex，从固件 static_pass 函数提取，不入库>"  # 二进制内固定值
 
 def calc_rcode(rid):
     # buf = "rlogin" + static_pass + rid

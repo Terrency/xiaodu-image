@@ -33,6 +33,18 @@ llm_client/llm_client.json
 !llm_client/llm_client.json.example
 *.key
 
+# ---------- 设备 rlogin 静态密码（本地文件，严禁入库） ----------
+.rlogin_secret
+**/.rlogin_secret
+.secrets
+.secrets.*
+*.secret
+
+# ---------- 本地环境变量文件 ----------
+.env
+.env.*
+!.env.example
+
 # ---------- 测试音频 / 临时二进制 ----------
 *.wav
 *.mp3

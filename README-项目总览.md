@@ -9,7 +9,7 @@
 
 已拿到 **root shell**、打通 **交叉编译**、成功 **WiFi 联网**、部署自研客户端 `llm_client v2.1-split`、
 实测 **文本 LLM + TTS 全链路通过**、配置好 **守护进程 + 开机自启**、并让 **状态灯常亮停止闪烁**。
-2026-12-08 新进展：旧端点 `43.138.107.220:3000` 已补齐 **Whisper STT + TTS**，客户端升级为 `v2.2-voice`
+2026-12-08 新进展：旧端点 `your-server-ip:3000` 已补齐 **Whisper STT + TTS**，客户端升级为 `v2.2-voice`
 （录音 → Whisper → Chat → TTS 三阶段语音），新二进制传输中。全程静默验证（`-no-audio`，不播放）。
 omnirouter 的全模态 `grok-voice-latest/think-fast` 仍因上游账号池空不可用，已不影响主链路。
 
@@ -82,7 +82,7 @@ omnirouter 的全模态 `grok-voice-latest/think-fast` 仍因上游账号池空�
 ### 4. rlogin 认证逆向
 - 官方串口登录要 `rid`（challenge-response）
 - 算法：`rcode = md5("rlogin" + static_pass + rid)[:4] 的 8 字符 hex`
-- `static_pass = fbce5887e78f39bca8825a1592abe2a4`
+- `static_pass` = 二进制内固定 32 位 hex 值（**不入库**，由 `RL_STATIC_PASS` 环境变量或 `.rlogin_secret` 提供）
 - rid 格式 `fid_随机hex`，来自 `/data/etc/bdinfo`
 - **关键**：rlogin 的 `/bin/sh` stdout 未连串口、stderr 连着 → 命令输出必须 `1>&2`
 
@@ -94,7 +94,7 @@ omnirouter 的全模态 `grok-voice-latest/think-fast` 仍因上游账号池空�
 ### 6. API 能力探测（2026-12-08）
 | 端点 | Chat | TTS | STT | 全模态 |
 |---|---|---|---|---|
-| 43.138.107.220:3000 | ✅ qwen3-coder-30b | ✅ tts-1/tts-1-hd | ✅ whisper-1 | ❌ |
+| your-server-ip:3000 | ✅ qwen3-coder-30b | ✅ tts-1/tts-1-hd | ✅ whisper-1 | ❌ |
 | omnirouter.vip | ✅ grok-4.7-cli | ✅ grok-tts | ❌ | ❌ 账号池空 |
 
 - 旧端点后来补齐了 Whisper + TTS，现已能跑完整三阶段语音链路（已实测 TTS→Whisper 闭环识别准确）

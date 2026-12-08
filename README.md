@@ -77,6 +77,11 @@
 ## 安全提示
 
 - 真实 API key、WiFi 密码**不入库**：配置用 `llm_client.json.example` 模板，WiFi 用 `wifi_connect_verify.py --ssid/--psk` 参数或环境变量提供
+- 设备 rlogin **静态密码不入库**：`rlogin_shell.py` 依次从以下位置读取，仓库内只有占位说明
+  1. 环境变量 `RL_STATIC_PASS`
+  2. `xdh01a1_flash_tool/.rlogin_secret`（已 gitignore）
+  3. `~/.config/xdh/rlogin_secret`
+- LLM 服务地址同样不入库：`main.go` 从 `llm_client.json` 的 `base_url` 或环境变量 `LLM_BASE_URL` 读取，源码无硬编码
 - 固件备份镜像含设备私有数据，仅本地保存
 
 ---

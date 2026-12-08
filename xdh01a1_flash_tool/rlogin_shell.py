@@ -4,9 +4,14 @@
 XDH-01-A1 小度音箱 rlogin 登录 + 串口 shell 封装。
 
 破解算法（逆向自同款 rlogin ARM 二进制，见 rlogin_crack/）：
-  static_pass = fbce5887e78f39bca8825a1592abe2a4  (固定)
+  static_pass = 二进制内固定值（32 位 hex，不入库，见下方「凭据来源」）
   rcode = md5("rlogin" + static_pass + rid)[:4] 的 8 字符 hex
   rid 格式 = fid_随机hex，来自 /data/etc/bdinfo
+
+凭据来源（按优先级，均不写进仓库）：
+  1. 环境变量 RL_STATIC_PASS
+  2. 脚本同目录的 .rlogin_secret（已 gitignore）
+  3. ~/.config/xdh/rlogin_secret
 
 关键：rlogin 的 system("/bin/sh") stdout 未连串口，但 stderr 连着。
       所以所有命令输出必须加 "1>&2" 才能看到。
@@ -20,11 +25,41 @@ XDH-01-A1 小度音箱 rlogin 登录 + 串口 shell 封装。
   #   python rlogin_shell.py --port COM3 --cmd "id"
   #   python rlogin_shell.py --port COM3 --script myscript.txt
 """
-import serial, time, re, hashlib, sys, argparse
+import serial, time, re, hashlib, sys, os, argparse
 
-STATIC_PASS = 'fbce5887e78f39bca8825a1592abe2a4'
+# 设备 rlogin 静态密码不入库：依次从环境变量、本地 gitignored 文件读取。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SECRET_PATHS = (
+    os.path.join(_HERE, ".rlogin_secret"),
+    os.path.expanduser("~/.config/xdh/rlogin_secret"),
+)
+
+
+def _load_static_pass():
+    v = os.environ.get("RL_STATIC_PASS", "").strip()
+    if v:
+        return v
+    for p in _SECRET_PATHS:
+        try:
+            if os.path.isfile(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    v = f.read().strip()
+                if v:
+                    return v
+        except OSError:
+            pass
+    return ""
+
+
+STATIC_PASS = _load_static_pass()
+
 
 def calc_rcode(rid):
+    if not STATIC_PASS:
+        raise RuntimeError(
+            "缺少 rlogin 静态密码。请设置环境变量 RL_STATIC_PASS，"
+            "或把 32 位 hex 写入 %s（已 gitignore），"
+            "或 ~/.config/xdh/rlogin_secret。" % _SECRET_PATHS[0])
     return ''.join('%02x' % c for c in hashlib.md5(
         ('rlogin' + STATIC_PASS + rid).encode()).digest()[:4])
 

@@ -46,9 +46,19 @@ type Config struct {
 	Verbose     bool   `json:"verbose"`
 }
 
+// envOr 读取环境变量，为空时回退到默认值。
+// 服务地址等私有信息一律走环境变量或 llm_client.json，不硬编码进源码。
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
 func defaultConfig() Config {
 	return Config{
-		BaseURL:     "http://43.138.107.220:3000/v1",
+		// 服务地址不写死：优先级 llm_client.json > 环境变量 LLM_BASE_URL > 空
+		BaseURL:     envOr("LLM_BASE_URL", ""),
 		STTModel:    "whisper-1",
 		ChatModel:   "qwen3-coder-30b",
 		TTSModel:    "tts-1",
@@ -459,6 +469,9 @@ func main() {
 	cfg := loadConfig(*cfgPath)
 	if cfg.APIKey == "" || strings.HasPrefix(cfg.APIKey, "sk-REPLACE") {
 		log.Fatal("请先在配置文件中设置 api_key")
+	}
+	if cfg.BaseURL == "" {
+		log.Fatal("未配置服务地址：请设置 llm_client.json 的 base_url，或导出环境变量 LLM_BASE_URL")
 	}
 	workdir := "/tmp/llm_client"
 	os.MkdirAll(workdir, 0755)

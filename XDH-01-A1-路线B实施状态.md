@@ -128,7 +128,7 @@ ttyS0::respawn:-/bin/sh                  ← 启用（直接 root shell）
 ### API 端点状态
 | 端点 | key | 状态 |
 |---|---|---|
-| 43.138.107.220:3000 + qwen3-coder-30b | sk-jpMec... | Chat 可用，无 STT/TTS（已弃用） |
+| your-server-ip:3000 + qwen3-coder-30b | sk-jpMec... | Chat 可用，无 STT/TTS（已弃用） |
 | omnirouter.vip + grok-voice-latest | sk-IKeow... | 模型已上线(/v1/models 可见)，但上游账号池空，报 503/400 "暂无可用账号" |
 
 - 2026-12-08 00:37 重试：模型通道已开通，但 `no available chat account / 暂无可用账号`，
@@ -244,7 +244,7 @@ Chat / Responses / STT 全端点返回"暂无可用账号"。文本模型与 TTS
 
 ## 九、2026-12-08 09:55 更新：旧端点补齐 STT/TTS，恢复三阶段语音链路
 
-### 服务端模型更新（http://43.138.107.220:3000/）
+### 服务端模型更新（http://your-server-ip:3000/）
 用户告知旧端点模型已更新。拉取 `/v1/models` 确认现有 4 个模型：
 
 | 模型 | 能力 | 实测 |
@@ -266,7 +266,7 @@ Chat / Responses / STT 全端点返回"暂无可用账号"。文本模型与 TTS
 - 新增 `-voice`：tinycap 录音 -> Whisper STT -> Chat -> TTS -> tinyplay
 - 新增 `stt_model` 配置字段（whisper-1）
 - 保留 `-text` / `-omni` / `-loop` / `-no-audio`
-- 默认配置切到新服务：base_url=http://43.138.107.220:3000/v1
+- 默认配置切到新服务：base_url=http://your-server-ip:3000/v1
   - chat_model=qwen3-coder-30b，tts_model=tts-1，tts_voice=alloy
 - armhf 交叉编译通过（5439640 字节，gzip 2.2MB）
 
