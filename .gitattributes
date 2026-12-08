@@ -1,0 +1,20 @@
+# ============================================================
+# 关键：这些脚本要拷到 Linux 音箱上执行，必须保持 LF 换行。
+# Windows 默认会把文本文件转成 CRLF，会导致 /bin/sh 报 "bad interpreter"。
+# ============================================================
+
+# 设备上运行的 shell 脚本 —— 强制 LF
+*.sh            text eol=lf
+llm_client/optinit  text eol=lf
+
+# PC 端脚本与源码 —— 统一 LF
+*.py            text eol=lf
+*.go            text eol=lf
+*.json          text eol=lf
+*.example       text eol=lf
+*.pem           text eol=lf
+
+# 文档
+*.md            text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf

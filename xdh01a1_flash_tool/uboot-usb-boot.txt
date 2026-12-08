@@ -1,0 +1,14 @@
+# ===== 让设备优先从 U 盘启动自制系统（不插 U 盘则回官方） =====
+# 前提：已短接 NAND 停在 U-Boot cmd（原厂 bootdelay=0 停不到）
+setenv bootcmd 'echo try usb drive; if usb start; then run try_usb; fi; echo fallback vendor; run storeboot'
+setenv try_usb 'for n in 0 1 2 3; do if fatload usb $n 1020000 boot.scr; then setenv devtype usb; setenv devnum $n; autoscr 1020000; fi; done'
+saveenv
+reset
+
+# U 盘需为 FAT32，根目录放 boot.scr 和自制系统文件。
+# boot.scr 由 Buildroot/SlimFS 生成（mkimage -A arm -O linux -T script -C none -d boot.txt boot.scr）
+
+# ===== 恢复官方启动（改回去）=====
+setenv bootcmd 'run storeboot'
+saveenv
+reset

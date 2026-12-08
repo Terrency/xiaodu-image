@@ -1,0 +1,62 @@
+# ============================================================
+# XDH-01-A1 LLM 音箱改造项目 .gitignore
+# 原则：只提交源码、脚本、文档、配置模板；排除大文件/产物/密钥/临时文件
+# ============================================================
+
+# ---------- 大文件：Go 交叉编译工具链（338MB，可重新下载，见移植指南） ----------
+toolchain/
+
+# ---------- 大文件：设备固件备份镜像（51MB，含设备私有数据，勿入库） ----------
+xdh01a1_flash_tool/backup/
+*.img
+*.bin
+
+# ---------- 大文件：打包成果物（33MB Tar.gz） ----------
+deliverables/
+*.tar.gz
+*.tgz
+
+# ---------- 大文件：硬件短接/拆机照片（27MB，可选，按需自行保留） ----------
+xdh01a1_flash_tool/pics/
+
+# ---------- 编译产物（可由 build.sh 重新生成） ----------
+llm_client/llm_client
+llm_client/hello_armhf
+llm_client/hello_min
+llm_client/*.exe
+llm_client/hello.go
+llm_client/hello_min.go
+
+# ---------- 真实密钥配置（只提交 .example 模板） ----------
+llm_client/llm_client.json
+**/llm_client.json
+!llm_client/llm_client.json.example
+*.key
+
+# ---------- 测试音频 / 临时二进制 ----------
+*.wav
+*.mp3
+rlogin_crack/rlogin
+rlogin_crack/bdinfo
+
+# ---------- 第三方 clone 的仓库（含嵌套 .git，按需自行 clone） ----------
+rlogin_crack/
+
+# ---------- 日志与临时探测数据 ----------
+*.log
+status.json
+env_*.bin
+nand_env_*.bin
+
+# ---------- Python 缓存 ----------
+__pycache__/
+*.pyc
+*.pyo
+
+# ---------- WorkBuddy 会话数据 ----------
+.workbuddy/
+
+# ---------- 编辑器 / 系统文件 ----------
+.DS_Store
+Thumbs.db
+*.swp

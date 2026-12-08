@@ -1,0 +1,32 @@
+#!/bin/sh
+# XDH-01-A1 开机自启：LLM 守护进程 + 状态灯常亮
+# 由 /etc/init.d/S90optinit 在开机时调用
+# 注意：factory 原版会切换 boot_part 并 reboot，已备份为 optinit.factory
+
+# 1. 确保 /opt 可写（开机默认 ro）
+mount -o remount,rw /opt 2>/dev/null
+
+# 2. 状态灯常亮（冻结 hardware 服务 + 设 PWM）
+for p in $(pidof hardware 2>/dev/null); do
+    kill -STOP "$p" 2>/dev/null
+done
+PWM=/sys/class/led_pwm
+echo 40000 > $PWM/pwm1_duty 2>/dev/null
+echo 40000 > $PWM/pwm2_duty 2>/dev/null
+echo 40000 > $PWM/pwm3_duty 2>/dev/null
+echo 1 > $PWM/pwm1_enable 2>/dev/null
+echo 1 > $PWM/pwm2_enable 2>/dev/null
+echo 1 > $PWM/pwm3_enable 2>/dev/null
+
+# 3. 启动 LLM 守护进程（setsid 脱离终端，避免被 SIGHUP 杀掉）
+#    防重复：检查已有 daemon 的 pid 文件且进程存活
+export SSL_CERT_FILE=/opt/certs/ca.pem
+PIDF=/tmp/llm_daemon.pid
+if [ -f "$PIDF" ] && kill -0 $(cat "$PIDF") 2>/dev/null; then
+    : # 已在运行
+else
+    setsid sh /opt/etc/llm_daemon.sh >/dev/null 2>&1 &
+    echo $! > "$PIDF"
+fi
+
+exit 0

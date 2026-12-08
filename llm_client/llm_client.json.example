@@ -1,0 +1,17 @@
+{
+  "_comment": "复制本文件为 llm_client.json 后填入真实配置；切勿把含真实 key 的 llm_client.json 提交到 git",
+  "api_key": "sk-在这里填入你的APIKey",
+  "base_url": "http://你的服务地址:端口/v1",
+  "stt_model": "whisper-1",
+  "chat_model": "你的文本模型名",
+  "tts_model": "你的TTS模型名",
+  "tts_voice": "alloy",
+  "omni_model": "你的全模态模型名（可选）",
+  "input_format": "wav",
+  "record_secs": 8,
+  "record_rate": 16000,
+  "output_rate": 24000,
+  "max_tokens": 200,
+  "prompt": "你是一个友好、简洁的智能音箱助手。请用简短的中文口语回答，不要超过三句话。",
+  "verbose": true
+}
