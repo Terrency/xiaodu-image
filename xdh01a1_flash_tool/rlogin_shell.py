@@ -132,14 +132,19 @@ class RloginShell:
         return False
 
     def cmd(self, command, wait=0.5, idle=1.2):
-        """执行命令并返回输出。命令输出自动走 stderr (1>&2)。
-        注意：命令里若已含 1>&2/2>&1 等重定向则不重复添加。"""
+        """执行命令并返回输出。命令输出默认自动走 stderr (1>&2)。
+
+        rlogin 的 /bin/sh stdout 未连串口、只有 stderr 连着，所以默认补 1>&2。
+        但命令里只要已有任何重定向（> / >> / 1>&2 / 2>&1 / &>），就必须原样发送：
+        否则自动追加的 1>&2 会覆盖掉用户写的 `> 触发文件`，造成"命令发了却没生效"。
+        需要精确控制重定向时用 raw_cmd()。
+        """
         if not self.logged_in:
             if not self.login():
                 raise RuntimeError('rlogin 登录失败')
         # 静默内核日志减少干扰（第一次）
         c = command
-        if '1>&2' not in c and '2>&1' not in c and '>&2' not in c:
+        if not any(t in c for t in ('1>&2', '2>&1', '>&2')) and '>' not in c:
             c = c + ' 1>&2'
         self.s.reset_input_buffer()
         self.s.write((c + '\r\n').encode())

@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-const version = "2.2-voice"
+const version = "2.3-voice"
 
 type Config struct {
 	APIKey      string `json:"api_key"`
@@ -158,7 +158,111 @@ func record(cfg Config, path string) error {
 	}
 }
 
+// ---------- WAV 重采样（设备声卡只吃 16kHz） ----------
+
+// resampleToDeviceRate 把 PCM16 WAV 重采样为 16kHz **立体声** 并原地覆盖。
+// Amlogic A113X 的 TDM 声卡 hw_params 只接受 16000Hz；OpenAI 兼容 TTS 固定
+// 返回 24000Hz，直接 tinyplay 会报 "failed to open for pcm 0,0"。
+//
+// 两个必须同时做到的点（只做一个都不行）：
+//  1. 只改 WAV 头的采样率而不动数据 → 以 2/3 倍速播放（音调变低、变慢）。
+//  2. 输出仍是 mono → tinyplay 固定按 2ch 消耗数据（每帧 2 样本），
+//     91600 个 mono 样本会被当成 45800 帧，播放时长和音调都被压缩一半。
+//     内核日志印证：lrclk(16000) 正确，但 tdm playback enable→stop 只有一半时长。
+// 因此：线性插值到 16kHz + 每个样本复制成 L/R 双声道，头写 2ch/16bit/16000Hz。
+func resampleToDeviceRate(path string) error {
+	const dstRate = 16000
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if len(b) < 44 || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return fmt.Errorf("非标准 RIFF/WAVE 文件")
+	}
+	// 扫描 chunk，定位 fmt 与 data（TTS 返回的头可能带额外 chunk）
+	fmtOff, dataOff, dataSize := -1, -1, 0
+	for off := 12; off+8 <= len(b); {
+		id := string(b[off : off+4])
+		sz := int(binary.LittleEndian.Uint32(b[off+4 : off+8]))
+		body := off + 8
+		if body > len(b) {
+			break
+		}
+		if id == "fmt " {
+			fmtOff = off
+		}
+		if id == "data" {
+			dataOff, dataSize = body, sz
+			break
+		}
+		off = body + sz
+		if sz%2 == 1 {
+			off++
+		}
+	}
+	if fmtOff < 0 || dataOff < 0 || fmtOff+24 > len(b) {
+		return fmt.Errorf("WAV 缺少 fmt/data chunk")
+	}
+	channels := int(binary.LittleEndian.Uint16(b[fmtOff+10 : fmtOff+12]))
+	srcRate := int(binary.LittleEndian.Uint32(b[fmtOff+12 : fmtOff+16]))
+	bits := int(binary.LittleEndian.Uint16(b[fmtOff+22 : fmtOff+24]))
+	if bits != 16 || channels < 1 || srcRate <= 0 {
+		return fmt.Errorf("不支持的 WAV 格式: %dch %dbit %dHz", channels, bits, srcRate)
+	}
+	if srcRate == dstRate && channels == 2 {
+		return nil // 已经是设备可播放格式
+	}
+	pcm := b[dataOff:]
+	if dataSize > len(pcm) {
+		dataSize = len(pcm)
+	}
+	frameBytes := 2 * channels
+	srcFrames := dataSize / frameBytes
+	dstFrames := int(int64(srcFrames) * int64(dstRate) / int64(srcRate))
+	out := make([]byte, dstFrames*4) // 2ch x 16bit
+	for i := 0; i < dstFrames; i++ {
+		num := int64(i) * int64(srcRate)
+		pos := int(num / int64(dstRate))
+		frac := num - int64(pos)*int64(dstRate)
+		if pos >= srcFrames {
+			pos, frac = srcFrames-1, 0
+		}
+		a := int16(binary.LittleEndian.Uint16(pcm[pos*frameBytes:]))
+		v := float64(a)
+		if pos+1 < srcFrames && frac > 0 {
+			c := int16(binary.LittleEndian.Uint16(pcm[(pos+1)*frameBytes:]))
+			v += (float64(c) - float64(a)) * float64(frac) / float64(dstRate)
+		}
+		s := uint16(int16(v))
+		binary.LittleEndian.PutUint16(out[i*4:], s)   // L
+		binary.LittleEndian.PutUint16(out[i*4+2:], s) // R
+	}
+	// 重新组装标准 44 字节头：stereo / PCM16 / 16000Hz
+	hdr := make([]byte, 44)
+	copy(hdr[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(hdr[4:8], uint32(36+len(out)))
+	copy(hdr[8:12], "WAVE")
+	copy(hdr[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(hdr[16:20], 16)
+	binary.LittleEndian.PutUint16(hdr[20:22], 1)
+	binary.LittleEndian.PutUint16(hdr[22:24], 2) // 立体声
+	binary.LittleEndian.PutUint32(hdr[24:28], dstRate)
+	binary.LittleEndian.PutUint32(hdr[28:32], dstRate*4)
+	binary.LittleEndian.PutUint16(hdr[32:34], 4)
+	binary.LittleEndian.PutUint16(hdr[34:36], 16)
+	copy(hdr[36:40], "data")
+	binary.LittleEndian.PutUint32(hdr[40:44], uint32(len(out)))
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(hdr, out...), 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func play(cfg Config, path string) error {
+	if err := resampleToDeviceRate(path); err != nil {
+		return fmt.Errorf("WAV 重采样失败: %v", err)
+	}
 	cmd := exec.Command("/usr/bin/tinyplay", path, "-D", "0", "-d", "0")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

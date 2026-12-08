@@ -93,7 +93,13 @@
 3. **设备已配好、想交互**：
    ```bash
    cd xdh01a1_flash_tool
-   # 文本触发（触发文件 → 守护进程处理）
-   python rlogin_shell.py --port COM3 --cmd "echo '你好' > /tmp/llm_trigger"
-   python rlogin_shell.py --port COM3 --cmd "cat /tmp/llm_answer"
+   # 真人语音对话（推荐）：倒数 3 秒后对着音箱说话，自动打印识别结果与回答
+   python voice_test.py
+
+   # 或文本触发（--cmd 可多次）
+   python rlogin_shell.py --port COM3 \
+       --cmd "echo '你好' > /tmp/llm_trigger" \
+       --cmd "sleep 8; cat /tmp/llm_answer"
    ```
+   > 想听到声音，需确认设备 `/opt/etc/llm_daemon.sh` 里是 `NOAUDIO=""`；
+   > 夜间静默改回 `NOAUDIO="-no-audio"` 并重启 daemon。

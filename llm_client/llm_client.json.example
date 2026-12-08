@@ -8,7 +8,7 @@
   "tts_voice": "alloy",
   "omni_model": "你的全模态模型名（可选）",
   "input_format": "wav",
-  "record_secs": 8,
+  "record_secs": 15,
   "record_rate": 16000,
   "output_rate": 24000,
   "max_tokens": 200,

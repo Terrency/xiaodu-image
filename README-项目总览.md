@@ -7,13 +7,21 @@
 
 ## 一、一句话现状
 
-已拿到 **root shell**、打通 **交叉编译**、成功 **WiFi 联网**、部署自研客户端 `llm_client v2.1-split`、
+已拿到 **root shell**、打通 **交叉编译**、成功 **WiFi 联网**、部署自研客户端 `llm_client v2.3-voice`、
 实测 **文本 LLM + TTS 全链路通过**、配置好 **守护进程 + 开机自启**、并让 **状态灯常亮停止闪烁**。
-2026-12-08 新进展：旧端点 `your-server-ip:3000` 已补齐 **Whisper STT + TTS**，客户端升级为 `v2.2-voice`
-（录音 → Whisper → Chat → TTS 三阶段语音），新二进制传输中。全程静默验证（`-no-audio`，不播放）。
-omnirouter 的全模态 `grok-voice-latest/think-fast` 仍因上游账号池空不可用，已不影响主链路。
+2026-12-08 语音链路打通：旧端点 `your-server-ip:3000` 补齐 **Whisper STT + TTS**，客户端走
+三阶段语音（录音 → Whisper → Chat → TTS → 播放）。
 
-> 当前交互：`echo "你好" > /tmp/llm_trigger` → 几秒后 `cat /tmp/llm_answer` 读回复（WAV 已生成，静默）。
+**关键修复（白天放开声音后才暴露）**：A113X 的 TDM 声卡 `hw_params` 只接受 **16000Hz**，而 OpenAI 兼容
+TTS 固定返回 **24000Hz**，直接 `tinyplay` 会报 `failed to open for pcm 0,0`。夜间 `-no-audio` 只验证到
+"WAV 生成成功"，覆盖不到播放。客户端现已在播放前做线性插值重采样 24k→16k **并复制成立体声**，
+重写为 44 字节 stereo/PCM16/16000Hz 头。两个坑必须同时避开：只改头不改数据 → 2/3 倍速；
+只输出 mono → `tinyplay` 固定按 2ch 消耗数据，时长与音调再被砍半。
+omnirouter 全模态 `grok-voice-latest/think-fast` 仍因上游账号池空不可用，已不影响主链路。
+
+> 当前交互：文本 `echo "你好" > /tmp/llm_trigger` → `cat /tmp/llm_answer`；
+> 语音 `touch /tmp/llm_voice_trigger` 后对音箱说话，或 PC 端一键跑 `python voice_test.py`。
+> 设备有 AEC，喇叭外放声会被麦克风抵消，**语音输入必须真人说话**。
 
 ---
 

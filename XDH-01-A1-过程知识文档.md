@@ -184,3 +184,60 @@ New API 类网关的错误信息分层，能精确定位问题：
 - 因此客户端 record() 改为：用小写 `-t`，并加 Go 定时器兜底（secs+3 秒后强制 Kill），防止参数再次失效时永久卡住。
 - 设备内核日志刷屏可 `echo 0 0 0 0 > /proc/sys/kernel/printk` 关闭（`dmesg -n 0` 在此设备报 Invalid argument）。
 - Go armhf 程序录音时内核会打印 `syscall 434` 警告（time64 相关），非致命，程序继续运行。
+
+---
+
+## 补充：TTS 24kHz 与声卡 16kHz 不匹配（白天放开声音才暴露）
+
+夜间用 `-no-audio` 只能验证到"WAV 生成成功"，**覆盖不到 tinyplay 打开声卡**。
+白天放开播放后立刻失败：
+
+```
+TTS 音频 405644 字节, 头=RIFF
+播放: tinyplay /tmp/llm_client/out.wav
+failed to open for pcm 0,0
+错误: 播放失败: exit status 1
+```
+
+### 定位过程（逐步排除）
+1. WAV 头合法：`RIFF/WAVE/fmt 16/PCM/1ch/24000Hz/16bit/data`，字节数与 byte rate 都对。
+2. 设备未被占用：`/proc/asound/card0/pcm0p/sub0/status` = `closed`；`hardware` 进程（被 `kill -STOP`）的 fd 里没有 snd 节点。
+3. 临时 `kill -CONT hardware` 后仍失败 → 与灯常亮冻结无关。
+4. 试 `-r 48000/16000/44100`、`-c 2`、`-b 32`、`-p 256` 全部失败；注意该版 tinyplay 的
+   usage 与实际选项表不一致（`-b` 报 `unknown option`），命令行覆盖不可靠。
+5. **决定性对照**：用 tinycap 刚录的 `/tmp/wb_t.wav`（16kHz）播放 → 成功
+   （`tdm playback enable → stop`）；TTS 的 24kHz WAV → 必失败。
+6. 把 TTS WAV 头里的 rate 用 `dd` 改成 16000 再播 → **成功**。
+
+结论：**A113X 的 TDM 声卡 `hw_params` 只接受 16000Hz**。录音内核日志也印证了原生配置
+（`lrclk(16000)`、`slots(2)`、`slot_width(32)`）。播放失败时内核只打印
+`frddrs[0] registered → released`，连 `aml_dai_set_tdm_sysclk` 都没走到。
+
+### 为什么不能只改 WAV 头
+改头只是骗过 `pcm_open`，但数据仍是 24000 个采样/秒，声卡按 16000 播放 →
+**语速变慢 1.5 倍、音调变低**，不是正确结果。必须对 PCM 数据做重采样。
+
+### 最终解法（客户端 v2.3-voice）
+`play()` 之前调用 `resampleToDeviceRate()`：
+- 扫描 chunk 找 `fmt`/`data`（TTS 头可能带额外 chunk，不能写死 44 字节偏移）
+- 按 `pos = i*srcRate/dstRate` + 小数部分线性插值，把 24kHz 抽成 16kHz
+- 重写标准 44 字节头：**stereo / PCM16 / 16000Hz / byte rate 64000 / block align 4**
+- 已是 16kHz stereo 则跳过（幂等）；单元测试验证帧数、头字段、L/R 一致、文件长度、二次调用不变
+
+### 第二层坑：输出必须立体声（否则时长/音调再砍半）
+改完采样率后虽然能出声，但内核日志显示 `lrclk(16000)` 正确、播放时长却只有一半：
+一段 5.7 秒的 TTS 只播了 2.82 秒。原因是 **tinyplay 固定按 2ch 消耗数据**
+（内核 `slots(2)`），打印 `2 ch` 也印证了这点；给它 mono 数据时，91600 个样本
+被当作 45800 个 stereo 帧 → 时长与音调同时压缩一半。试 `-c 1` 无效（三种参数
+播放时长都是 2.82 秒）。
+
+正解：**每个重采样后的样本复制成 L/R 两声道**，数据体积翻倍，`frames = data/4`
+才等于真实帧数。对照验证：1 秒 stereo/16k 测试音实测播放 0.90 秒 ✅；
+同长度 mono 会被压成约 0.45 秒。
+
+### 另一个基础库 bug（同批修复）
+`rlogin_shell.py` 的 `cmd()` 无条件给命令追加 `1>&2`，会把用户写的
+`echo ... > /tmp/llm_trigger` 覆盖成 `echo ... > /tmp/llm_trigger 1>&2`，
+**触发文件根本没写进去**，表现是"命令发了但设备毫无反应"。
+现改为：命令里只要含任何重定向（`>` / `>>` / `1>&2` / `2>&1`）就原样发送。
+需要精确控制时用 `raw_cmd()`。这个坑排查时很隐蔽，务必注意。

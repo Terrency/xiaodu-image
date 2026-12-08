@@ -291,3 +291,56 @@ Chat / Responses / STT 全端点返回"暂无可用账号"。文本模型与 TTS
 - 已修改 main.go 的 record()：`-T`→`-t` + Go 定时器兜底强制 kill。
 - 重新编译（v2.2-voice-fix）并后台传输中（task KiXpbb）。
 - 传输完成后重跑语音全流程：录音→Whisper→Chat→TTS→播放。
+
+---
+
+## 十、2026-12-08 14:xx 白天放开声音：发现并修复播放采样率坑
+
+用户确认可以人工测试。设备状态复核：COM3 在线、root shell、`/opt` rw、
+WiFi -66 dBm / 192.168.18.33、daemon 在跑、灯常亮（PWM 1/2/3 = 40000）、
+二进制 `2.2-voice` md5 `e58bbb...` 与本地一致。
+
+### 准备动作
+- daemon `NOAUDIO="-no-audio"` → `NOAUDIO=""`（白天播放），并重启 daemon（PID 10997）
+- 设备 `record_secs` 5 → 15（真人说话留窗口），注释同步
+- 修正 `/tmp/llm_daemon.pid` 为实际 daemon PID
+
+### 文本→播放验证（首次真实出声）
+LLM 回答正常、TTS 生成 405644 字节 WAV，但 `tinyplay` 报
+`failed to open for pcm 0,0` → `播放失败: exit status 1`。
+夜间 `-no-audio` 只验证到 WAV 生成，**从未验证过打开声卡**。
+
+### 根因
+A113X 的 TDM 声卡 `hw_params` **只接受 16000Hz**，而 TTS 固定返回 24000Hz。
+对照实验：tinycap 录的 16kHz WAV 能播；把 TTS WAV 头 rate 用 `dd` 改成 16000 也能播。
+（详细排查链见 `XDH-01-A1-过程知识文档.md` 末尾「TTS 24kHz 与声卡 16kHz 不匹配」）
+
+### 修复（两层坑）
+客户端升级 **v2.3-voice**：`play()` 前调用 `resampleToDeviceRate()`，
+对 PCM 做线性插值重采样 24k→16k、**并复制成 L/R 立体声**，重写 44 字节
+stereo/PCM16/16000Hz 头。
+- 只改头不改数据 → 2/3 倍速、音调变低
+- 只输出 mono → `tinyplay` 固定按 2ch 消耗数据，时长和音调再砍半
+  （内核 `lrclk(16000)` 正确但 `tdm playback enable→stop` 只有一半时长；`-c 1` 无效）；
+  1 秒 stereo 测试音实测 0.90 秒，确认正解。
+
+Go 单元测试验证帧数、头字段、L/R 一致、长度、幂等；armhf 交叉编译通过。
+第一版 mono 二进制 md5 `7aabddf...`，定稿 stereo 版 md5 `9c21d65...`。
+
+### 顺带解决：/opt 已满
+首次传输最后一步 `gzip: write: No space left on device` —— 不是 /tmp 满
+（tmpfs 90MB，还有 81MB），而是 `/opt` 43MB **100% 满，仅剩 12KB**。
+改为先解压到 `/tmp/llm_client_new`，校验 MD5 后 `rm /opt/llm_client`
+释放 5.4MB 再 `cp` 回去。后续传输直接落到 `/tmp` 再就地替换。
+
+### 同批修复的基础库 bug
+`rlogin_shell.py` 的 `cmd()` 无条件追加 `1>&2`，会把 `echo ... > /tmp/llm_trigger`
+覆盖成 `... 1>&2`，**触发文件根本没写进去**（第一次文本触发就是这样空转了 90 秒）。
+现改为：命令含任何重定向即原样发送。
+
+### 新增交付物
+`xdh01a1_flash_tool/voice_test.py` —— PC 端真人语音一键测试：
+倒数 3 秒 → 触发录音 → 自动等待整轮 → 打印 STT 文本 / LLM 回答 / 播放结果 → 可循环。
+
+### 待用户执行
+真人语音输入测试（设备有 AEC，必须真人说话，不能用外放代替）。

@@ -97,7 +97,7 @@ dd if=/dev/mtd2 bs=64k 2>/dev/null | gzip -c -9 | xxd -p -c 256
 | `uboot-usb-boot.txt` | U-Boot 命令：让设备优先从 U 盘启动自制系统 / 恢复官方启动 |
 | `README.md` | 本说明 |
 
-### 脚本分类索引（49 个 .py + 2 个 .sh）
+### 脚本分类索引（50 个 .py + 2 个 .sh）
 
 > **重要**：多个脚本通过 `from rlogin_shell import RloginShell` 依赖 `rlogin_shell.py`，
 > 所有脚本必须保持在同一目录，请勿单独移动或拆分到子目录（会破坏 import）。
@@ -114,6 +114,7 @@ dd if=/dev/mtd2 bs=64k 2>/dev/null | gzip -c -9 | xxd -p -c 256
 | `light_steady.sh` | 设备端灯常亮脚本（kill -STOP hardware + PWM 常亮） |
 | `capability_probe.py` | 设备能力只读探测（新设备先跑这个） |
 | `state_check.py` | 快速判断设备处于 U-Boot / shell / 正常系统哪一层 |
+| `voice_test.py` | **真人语音一键测试**：倒数后触发录音，自动等待一整轮并打印 STT 文本 / LLM 回答 / 播放结果 |
 
 **串口分区导出 / 镜像校验**
 
