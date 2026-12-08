@@ -10,6 +10,8 @@
   "input_format": "wav",
   "record_secs": 15,
   "record_rate": 16000,
+  "record_dev": 2,
+  "_record_dev_note": "ALSA 采集设备号。XDH-01-A1 上 0/1 是 TDM dummy（录出来纯静音），2 才是 PDM 麦克风；换设备先用 tinymix/tinycap 逐个试",
   "output_rate": 24000,
   "max_tokens": 200,
   "prompt": "你是一个友好、简洁的智能音箱助手。请用简短的中文口语回答，不要超过三句话。",

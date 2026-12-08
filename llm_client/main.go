@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-const version = "2.3-voice"
+const version = "2.4-voice"
 
 type Config struct {
 	APIKey      string `json:"api_key"`
@@ -39,6 +39,7 @@ type Config struct {
 	OmniModel   string `json:"omni_model"`
 	InputFormat string `json:"input_format"`
 	RecordRate  int    `json:"record_rate"`
+	RecordDev   int    `json:"record_dev"` // ALSA 采集设备号：0/1=TDM(dummy 静音) 2=PDM(真麦克风)
 	RecordSecs  int    `json:"record_secs"`
 	Prompt      string `json:"prompt"`
 	OutputRate  int    `json:"output_rate"`
@@ -66,6 +67,7 @@ func defaultConfig() Config {
 		OmniModel:   "grok-voice-latest",
 		InputFormat: "wav",
 		RecordRate:  16000,
+		RecordDev:   2, // PDM 麦克风（-d 0 的 TDM-A 是 dummy，录出来是纯静音）
 		RecordSecs:  5,
 		OutputRate:  24000,
 		MaxTokens:   200,
@@ -135,13 +137,13 @@ func (c Config) logf(format string, args ...interface{}) {
 
 func record(cfg Config, path string) error {
 	// 注意：tinycap 限时参数是小写 -t（不是大写 -T）
-	args := []string{path, "-D", "0", "-d", "0", "-c", "1",
+	args := []string{path, "-D", "0", "-d", fmt.Sprintf("%d", cfg.RecordDev), "-c", "1",
 		"-r", fmt.Sprintf("%d", cfg.RecordRate),
 		"-b", "16", "-t", fmt.Sprintf("%d", cfg.RecordSecs)}
 	cmd := exec.Command("/usr/bin/tinycap", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cfg.logf("录音: tinycap %s (%dHz mono %ds)", path, cfg.RecordRate, cfg.RecordSecs)
+	cfg.logf("录音: tinycap %s (dev%d %dHz mono %ds)", path, cfg.RecordDev, cfg.RecordRate, cfg.RecordSecs)
 	// 兜底：即使 -t 失效，也在 secs+3 秒后强制 kill，避免永久卡死
 	done := make(chan error, 1)
 	go func() { done <- cmd.Run() }()
@@ -380,19 +382,35 @@ func splitRound(cfg Config, userText string, workdir string, noAudio bool) error
 // ---------- 模式 A: 三阶段语音（录音 -> Whisper STT -> Chat -> TTS） ----------
 
 func sttWav(cfg Config, path string) (string, error) {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	// 这条 WiFi 链路到服务器偶发 i/o timeout（信号 -69dBm，SYN 丢失）。
+	// 单次失败就整轮作废代价太大（要先录 15 秒），因此这里重试 3 次。
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		text, err := sttOnce(cfg, raw)
+		if err == nil {
+			return text, nil
+		}
+		lastErr = err
+		cfg.logf("STT 第 %d 次失败: %v", attempt, err)
+		if attempt < 3 {
+			time.Sleep(2 * time.Second)
+		}
+	}
+	return "", lastErr
+}
 
+func sttOnce(cfg Config, raw []byte) (string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	part, err := w.CreateFormFile("file", "in.wav")
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(part, f); err != nil {
+	if _, err := part.Write(raw); err != nil {
 		return "", err
 	}
 	w.WriteField("model", cfg.STTModel)
@@ -430,6 +448,15 @@ func voiceRound(cfg Config, workdir string, noAudio bool) error {
 	if err := record(cfg, inWav); err != nil {
 		return fmt.Errorf("录音失败: %v", err)
 	}
+	peak, rms, ok := wavPeak(inWav)
+	if !ok {
+		cfg.logf("警告: 无法读取 %s 的电平", inWav)
+	} else {
+		cfg.logf("录音电平: 峰值=%d 均方根≈%d（满量程 32767）", peak, rms)
+		if peak < 30 {
+			return fmt.Errorf("录音是全静音（峰值 %d），检查 record_dev 是否指向真实麦克风（本机为 2/PDM）", peak)
+		}
+	}
 	fmt.Println("[2/3] 语音识别（Whisper）...")
 	text, err := sttWav(cfg, inWav)
 	if err != nil {
@@ -448,6 +475,58 @@ func audioHead(b []byte) string {
 		return string(b[:4])
 	}
 	return ""
+}
+
+// findDataChunk 返回 data chunk 的负载起始偏移；WAV 头允许带额外 chunk，
+// 不能假定 data 一定从第 44 字节开始。
+func findDataChunk(b []byte) int {
+	if len(b) < 12 || string(b[0:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		return -1
+	}
+	i := 12
+	for i+8 <= len(b) {
+		id := string(b[i : i+4])
+		sz := int(binary.LittleEndian.Uint32(b[i+4 : i+8]))
+		if id == "data" {
+			return i + 8
+		}
+		i += 8 + sz + (sz & 1)
+	}
+	return -1
+}
+
+// wavPeak 统计 WAV 里 PCM16 的峰值与平均绝对值，用于判断录音是不是全静音。
+// 设备上 -d 0（TDM-A dummy）录出来峰值恒为 1，送 STT 只会得到空文本，
+// 这种"格式完全合法但内容无声"的情况很难从文件大小发现，所以在这里显式检查。
+func wavPeak(path string) (peak int, mean int, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 44 {
+		return 0, 0, false
+	}
+	off := findDataChunk(b)
+	if off < 0 || off+2 > len(b) {
+		return 0, 0, false
+	}
+	n := (len(b) - off) / 2
+	if n == 0 {
+		return 0, 0, false
+	}
+	var sum int64
+	limit := n
+	if limit > 400000 {
+		limit = 400000 // 只抽样前 25 秒，避免长时间录音遍历太久
+	}
+	for i := 0; i < limit; i++ {
+		v := int(int16(binary.LittleEndian.Uint16(b[off+i*2:])))
+		if v < 0 {
+			v = -v
+		}
+		if v > peak {
+			peak = v
+		}
+		sum += int64(v)
+	}
+	return peak, int(sum / int64(limit)), true
 }
 
 // ---------- 模式 B: 全模态 audio in/out ----------

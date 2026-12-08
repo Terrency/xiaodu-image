@@ -14,6 +14,7 @@
 用法：
   python voice_test.py                    # 连续多轮语音测试
   python voice_test.py --once             # 只跑一轮
+  python voice_test.py --mic 2            # 只做麦克风自检（录 4 秒看电平；本机麦克风在设备 2）
   python voice_test.py --text "今天天气怎么样"   # 文本触发（不出声也能验证 TTS/播放）
   python voice_test.py --port COM4        # 串口不是 COM3 时
 
@@ -40,7 +41,7 @@ def dev(sh, cmd, idle=1.2):
 def check_ready(sh):
     out = dev(sh, 'ps | grep llm_daemon | grep -v grep 1>&2; '
                   'echo "--- ver ---" 1>&2; /opt/llm_client -v 1>&2; '
-                  'echo "--- cfg ---" 1>&2; grep record_secs /opt/etc/llm_client.json 1>&2; '
+                  'echo "--- cfg ---" 1>&2; grep -E "record_secs|record_dev|record_rate" /opt/etc/llm_client.json 1>&2; '
                   'echo "--- noaudio ---" 1>&2; grep "^NOAUDIO=" /opt/etc/llm_daemon.sh 1>&2', idle=2.5)
     print(out.strip())
     if 'llm_daemon.sh' not in out:
@@ -48,7 +49,31 @@ def check_ready(sh):
         return False
     if 'NOAUDIO=""' not in out:
         print('[警告] daemon 仍是 NOAUDIO="-no-audio"，本轮不会出声！')
+    if 'record_dev' not in out:
+        print('[提示] 配置里没有 record_dev，客户端将用默认值 2（PDM 麦克风）')
     return True
+
+
+def mic_check(sh, dev_no, secs=4):
+    """录音并报告峰值，用于确认麦克风通道真的能收到声音（需要你说话）。"""
+    print('\n麦克风自检：录 %d 秒，请现在对着音箱说话（说任意内容）...' % secs)
+    dev(sh, 'rm -f /tmp/wb_mic.wav', idle=0.6)
+    dev(sh, '/usr/bin/tinycap /tmp/wb_mic.wav -D 0 -d %d -c 1 -r 16000 -b 16 -t %d '
+            '>/dev/null 2>&1; echo cap_done 1>&2' % (dev_no, secs), idle=secs + 4)
+    out = dev(sh, "od -An -v -td2 -j44 /tmp/wb_mic.wav | awk "
+                  "'{for(i=1;i<=NF;i++){v=$i<0?-$i:$i; if(v>m)m=v; s+=v; n++; if(v>300)a++}} "
+                  "END{if(n)printf \"n=%d max=%d avg=%.0f over300=%d\\n\", n,m,s/n,a; else print \"no data\"}' 1>&2",
+              idle=4.0)
+    print('  电平统计: %s' % out.strip())
+    if 'max=' in out:
+        try:
+            mx = int(out.split('max=')[1].split()[0])
+        except Exception:
+            mx = -1
+        if mx < 30:
+            print('  [失败] 峰值 %d，这个通道没有声音输入。换 -d 试（0/1/2），本机麦克风在 2。' % mx)
+        else:
+            print('  [正常] 峰值 %d，麦克风通道可用。' % mx)
 
 
 def run_round(sh, secs, text=None):
@@ -72,10 +97,14 @@ def run_round(sh, secs, text=None):
             if 'round done' in tail or 'voice round done' in tail:
                 ans = dev(sh, 'cat %s 1>&2' % ANS, idle=1.5)
                 return True, (tail + '\n===== 客户端输出 =====\n' + ans)
-        # 提前暴露常见失败
-        if mark in log and ('未识别到语音内容' in log.split(mark, 1)[1]):
-            ans = dev(sh, 'cat %s 1>&2' % ANS, idle=1.5)
-            return False, ('Whisper 没识别到内容（可能没说话 / 声音太小 / 被 AEC 抵消）\n' + ans)
+            # 提前暴露常见失败
+            if '录音是全静音' in tail:
+                return False, ('录音是全静音 —— 麦克风通道不对（record_dev 应指向真实麦克风）\n' + tail)
+            if 'STT 失败' in tail:
+                return False, ('STT 请求失败（网络抖动或服务不可用）\n' + tail)
+            if '未识别到语音内容' in tail:
+                ans = dev(sh, 'cat %s 1>&2' % ANS, idle=1.5)
+                return False, ('Whisper 没识别到内容（可能没说话 / 声音太小 / 被 AEC 抵消）\n' + ans)
     return False, '超时：150 秒内未结束，请检查 %s' % LOG
 
 
@@ -85,6 +114,8 @@ def main():
     ap.add_argument('--secs', type=int, default=15, help='提示用的录音秒数，实际由设备配置决定')
     ap.add_argument('--once', action='store_true', help='只跑一轮')
     ap.add_argument('--text', default='', help='用文本触发代替语音输入')
+    ap.add_argument('--mic', type=int, default=None,
+                    help='只做麦克风自检，录 4 秒并报告电平（参数为 ALSA 采集设备号，本机麦克风是 2）')
     args = ap.parse_args()
 
     sh = RloginShell(args.port, quiet=True)
@@ -94,6 +125,9 @@ def main():
         print('XDH-01-A1 语音对话测试')
         print('=' * 60)
         if not check_ready(sh):
+            return
+        if args.mic is not None:
+            mic_check(sh, args.mic)
             return
 
         n = 0

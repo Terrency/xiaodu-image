@@ -241,3 +241,63 @@ failed to open for pcm 0,0
 **触发文件根本没写进去**，表现是"命令发了但设备毫无反应"。
 现改为：命令里只要含任何重定向（`>` / `>>` / `1>&2` / `2>&1`）就原样发送。
 需要精确控制时用 `raw_cmd()`。这个坑排查时很隐蔽，务必注意。
+
+---
+
+## 补充：麦克风在 PCM device 2（PDM），`-d 0` 录出来是纯静音
+
+白天第一次真人测试，现象是"说话后没有任何回答"：
+`/tmp/llm_answer` 里停在 `[2/3] 语音识别（Whisper）...`，日志报
+`STT 失败: Post .../audio/transcriptions: dial tcp ...: i/o timeout`。
+
+一开始怀疑网络（WiFi -69dBm，确实偶发抖动），但把录好的 `in.wav` 直接
+curl 打 STT 时接口 200 正常返回 `{"text":""}` —— 于是转向检查录音内容。
+
+### 关键判据：统计 PCM 峰值
+
+设备上没 python/numpy，用 busybox 的 `od + awk` 就能算（注意本机 awk
+**没有编译 math 支持**，`sqrt()` 会报 `Math support is not compiled in`，
+改用"最大绝对值 + 平均绝对值 + 超阈值计数"）：
+
+```sh
+od -An -v -td2 -j44 /tmp/llm_client/in.wav | awk '
+{for(i=1;i<=NF;i++){v=$i<0?-$i:$i; if(v>m)m=v; s+=v; n++; if(v>300)a++}}
+END{printf "n=%d max=%d avgabs=%.0f >300:%d\n", n,m,s/n,a}'
+```
+
+结果 `max=1`：15 秒 24 万个采样点，峰值只有 1（满量程 32767）——**数字静音**。
+文件大小完全正常（483372 字节 ≈ 15.1 秒 @16k mono），所以只看文件长度永远发现不了。
+
+### 声卡结构
+
+```
+cat /proc/asound/pcm
+00-00: TDM-A-dummy multicodec-0 : playback 1 : capture 1
+00-01: TDM-B-dummy dummy-1      : playback 1 : capture 1
+00-02: PDM-dummy dummy-2        :          capture 1     ← 真麦克风
+```
+
+逐个设备录 3 秒比对：
+
+| 设备 | 峰值 | 平均绝对值 |
+|---|---|---|
+| `-d 0` TDM-A | 1 | 1 |
+| `-d 1` TDM-B | 0 | 0 |
+| `-d 2` PDM | **32765** | **5447** |
+
+麦克风挂在 PDM 上，而客户端原来写死 `-d 0`，等于一直在录一个没接麦克风的
+dummy 通道。**播放仍用 `-d 0`**（那条通路是好的，已验证）。
+
+### 修复（客户端 v2.4-voice）
+
+- 配置项 `record_dev`（默认 `2`），`record()` 用 `-d $record_dev`
+- 录音后调 `wavPeak()` 检查峰值，`< 30` 直接报
+  `录音是全静音（峰值 N），检查 record_dev 是否指向真实麦克风`，
+  不再把静音白白送去 STT
+- `wavPeak()` 用 `findDataChunk()` 定位 data 块（WAV 头可能带额外 chunk）
+- STT 改为重试 3 次（间隔 2 秒）：这条 WiFi 链路偶发 SYN 丢失，
+  单次失败就作废一整轮 15 秒录音代价太大
+
+### 教训
+"文件大小正确" ≠ "内容正确"。音频链路的验证必须看**电平**，
+录音看峰值、播放看内核 `lrclk()` 与 `tdm playback enable→stop` 的时长。

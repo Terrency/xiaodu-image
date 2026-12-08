@@ -7,10 +7,15 @@
 
 ## 一、一句话现状
 
-已拿到 **root shell**、打通 **交叉编译**、成功 **WiFi 联网**、部署自研客户端 `llm_client v2.3-voice`、
+已拿到 **root shell**、打通 **交叉编译**、成功 **WiFi 联网**、部署自研客户端 `llm_client v2.4-voice`、
 实测 **文本 LLM + TTS 全链路通过**、配置好 **守护进程 + 开机自启**、并让 **状态灯常亮停止闪烁**。
 2026-12-08 语音链路打通：旧端点 `your-server-ip:3000` 补齐 **Whisper STT + TTS**，客户端走
 三阶段语音（录音 → Whisper → Chat → TTS → 播放）。
+
+**语音输入的方向性 bug（真人测试才暴露）**：麦克风挂在 **PCM device 2（PDM）**，
+`0/1` 是 TDM dummy，录出来峰值恒为 `1`（数字静音）但文件大小完全正常，
+所以"录音成功"假象骗过了之前所有检查。客户端 v2.4 起用 `record_dev`（默认 2）
+并在录音后检查峰值，静音直接报错而不是白送 STT。
 
 **关键修复（白天放开声音后才暴露）**：A113X 的 TDM 声卡 `hw_params` 只接受 **16000Hz**，而 OpenAI 兼容
 TTS 固定返回 **24000Hz**，直接 `tinyplay` 会报 `failed to open for pcm 0,0`。夜间 `-no-audio` 只验证到
